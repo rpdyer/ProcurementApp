@@ -1,0 +1,125 @@
+@page "/pricetrends"
+@inject ICaseStudyApiClient ApiClient
+
+<h3>Price Trends</h3>
+<p>Shows price history over time for selected products so teams can time purchases.</p>
+
+@if (isLoading)
+{
+    <p><em>Loading products...</em></p>
+}
+else if (loadError is not null)
+{
+    <div class="alert alert-danger">@loadError</div>
+}
+else
+{
+    <div class="mb-3">
+        <label class="form-label">Choose product</label>
+        <select class="form-select" @bind="selectedProductId" @bind:event="onchange">
+            <option value="0">Select product</option>
+            @foreach (var p in products)
+            {
+                <option value="@p.Id">@p.Name</option>
+            }
+        </select>
+    </div>
+
+    @if (history.Any())
+    {
+        <table class="table table-sm mb-4">
+            <thead><tr><th>Date</th><th>Price</th><th>Qty</th><th>UoM</th></tr></thead>
+            <tbody>
+                @foreach (var price in history.OrderBy(p => p.DateTime))
+                {
+                    <tr>
+                        <td>@price.DateTime.ToLocalTime().ToString("g")</td>
+                        <td>@price.Amount.ToString("C")</td>
+                        <td>@price.Quantity</td>
+                        <td>@price.UnitOfMeasure</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+
+        <p><strong>Trend:</strong> @trendText</p>
+    }
+    else if (selectedProductId != 0)
+    {
+        <p>No historical price rows available for this product yet.</p>
+    }
+}
+
+@code {
+    private bool isLoading = true;
+    private string? loadError;
+    private List<ProductDto> products = new();
+    private List<PriceDto> history = new();
+    private int _selectedProductId;
+    private int selectedProductId
+    {
+        get => _selectedProductId;
+        set
+        {
+            if (_selectedProductId != value)
+            {
+                _selectedProductId = value;
+                _ = LoadHistory();
+            }
+        }
+    }
+    private string? trendText;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            products = await ApiClient.GetProductsAsync(1, 200);
+        }
+        catch (Exception ex)
+        {
+            loadError = ex.Message;
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+
+    private async Task LoadHistory()
+    {
+        if (selectedProductId == 0)
+        {
+            history.Clear();
+            trendText = null;
+            return;
+        }
+
+        isLoading = true;
+        try
+        {
+            var paged = await ApiClient.GetPriceHistoryAsync(selectedProductId, 1, 200);
+            history = paged.Items.OrderBy(p => p.DateTime).ToList();
+            if (history.Count >= 2)
+            {
+                var first = history.First().Amount;
+                var last = history.Last().Amount;
+                var delta = last - first;
+                var change = first == 0 ? 0 : (double)(delta / first) * 100.0;
+                trendText = $"From {first:C} to {last:C} ({change:+0.00;-0.00;0.00}%) over {history.Count} data points.";
+            }
+            else
+            {
+                trendText = "Too few samples to determine trend.";
+            }
+        }
+        catch (Exception ex)
+        {
+            loadError = ex.Message;
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+}

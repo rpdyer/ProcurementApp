@@ -1,0 +1,283 @@
+@page "/createorder"
+@page "/createorder/{ProductId:int}"
+@inject ICaseStudyApiClient ApiClient
+@inject IOrderPersistenceService PersistenceService
+@inject NavigationManager Nav
+
+<h3>Create Procurement Order</h3>
+
+@if (isLoading)
+{
+    <p><em>Loading...</em></p>
+}
+else if (loadError is not null)
+{
+    <div class="alert alert-danger">@loadError</div>
+}
+else
+{
+    <div class="row">
+        <div class="col-md-6">
+            <div class="mb-3">
+                <label class="form-label">Requester Name</label>
+                <input class="form-control" @bind="newOrder.SubmittedBy" placeholder="Name or team" />
+            </div>
+            <div class="mb-3">
+                <label class="form-label">Notes</label>
+                <textarea class="form-control" @bind="newOrder.Notes"></textarea>
+            </div>
+        </div>
+    </div>
+
+    <h5>Line Items</h5>
+    <table class="table table-sm">
+        <thead><tr><th>Product</th><th>Qty</th><th>UoM</th><th>Unit</th><th>Line</th><th></th></tr></thead>
+        <tbody>
+            @foreach (var item in newOrder.Items)
+            {
+                <tr>
+                    <td>@item.ProductName</td>
+                    <td><input type="number" class="form-control" style="width: 100px;" min="0.01" step="0.01" @bind="item.Quantity" @bind:event="oninput" /></td>
+                    <td>@item.UnitOfMeasure</td>
+                    <td>@item.UnitPrice.ToString("C")</td>
+                    <td>@item.LineTotal.ToString("C")</td>
+                    <td><button class="btn btn-danger btn-sm" @onclick="() => RemoveLine(item)">Remove</button></td>
+                </tr>
+            }
+        </tbody>
+    </table>
+
+    <div class="mb-3">
+        <label class="form-label">Add Product (type to search)</label>
+        <div class="position-relative">
+            <input 
+                type="text" 
+                class="form-control" 
+                placeholder="Type product name or category..." 
+                @bind="productSearchText"
+                @bind:event="oninput"
+                @onkeydown="HandleSearchKeydown"
+                style="width: 100%; padding-right: 40px;"
+            />
+            @if (!string.IsNullOrEmpty(productSearchText))
+            {
+                <div style="position: absolute; top: 100%; left: 0; right: 0; background: white; border: 1px solid #ccc; border-top: none; max-height: 200px; overflow-y: auto; z-index: 1000;">
+                    @{
+                        var filtered = products
+                            .Where(p => p.Name.Contains(productSearchText, StringComparison.OrdinalIgnoreCase) || 
+                                       (p.Category ?? "").Contains(productSearchText, StringComparison.OrdinalIgnoreCase))
+                            .Take(20)
+                            .ToList();
+                    }
+                    @if (filtered.Count > 0)
+                    {
+                        @foreach (var product in filtered)
+                        {
+                            <button 
+                                type="button"
+                                class="btn btn-light w-100 text-start"
+                                style="border: none; border-radius: 0; padding: 10px; text-align: left;"
+                                @onclick="() => SelectProductFromSearch(product)"
+                            >
+                                <strong>@product.Name</strong><br />
+                                <small class="text-muted">@product.Category | SKU: @product.Sku</small>
+                            </button>
+                        }
+                    }
+                    else
+                    {
+                        <div class="p-2 text-muted">No products match your search</div>
+                    }
+                </div>
+            }
+        </div>
+    </div>
+
+    <div class="mb-3">
+        <button class="btn btn-secondary" @onclick="AddProductToOrder" disabled="@((selectedProductId == 0))">
+            Add to Order
+        </button>
+        @if (selectedProductId != 0)
+        {
+            var selected = products.FirstOrDefault(p => p.Id == selectedProductId);
+            <span class="ms-2 text-success">✓ @selected?.Name selected</span>
+        }
+    </div>
+
+    <p>Total: <strong>@newOrder.TotalAmount.ToString("C")</strong></p>
+
+    <button class="btn btn-success" @onclick="SubmitOrder" disabled="@(newOrder.Items.Count==0 || string.IsNullOrWhiteSpace(newOrder.SubmittedBy))">Submit Order</button>
+    <button class="btn btn-outline-secondary ms-2" @onclick="ClearOrder">Clear</button>
+
+    <hr />
+
+    <h5>Quick Reorder</h5>
+    @if (frequentProducts.Any())
+    {
+        <ul>
+            @foreach (var kv in frequentProducts)
+            {
+                <li>
+                    @kv.Key - ordered @kv.Value times
+                    <button class="btn btn-sm btn-outline-primary ms-2" @onclick="() => AddProductShortcut(kv.Key)">Reorder</button>
+                </li>
+            }
+        </ul>
+    }
+    else
+    {
+        <p>No historical orders found yet.</p>
+    }
+}
+
+@code {
+    [Parameter] public int ProductId { get; set; }
+
+    private bool isLoading = true;
+    private string? loadError;
+    private List<ProductDto> products = new();
+    private Dictionary<int, PriceDto> latestPrices = new();
+    private OrderRecord newOrder = new();
+    private int selectedProductId;
+    private Dictionary<string, int> frequentProducts = new();
+    private string productSearchText = string.Empty;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            products = await ApiClient.GetProductsAsync(1, 200);
+            var allPrices = await ApiClient.GetPricesAsync(1, 1000);
+            latestPrices = allPrices
+                .GroupBy(p => p.ProductId)
+                .Select(g => g.OrderByDescending(p => p.DateTime).First())
+                .ToDictionary(p => p.ProductId, p => p);
+
+            if (ProductId > 0 && products.Any(p => p.Id == ProductId))
+            {
+                selectedProductId = ProductId;
+                AddProductToOrder();
+            }
+
+            await LoadFrequentProductsAsync();
+        }
+        catch (Exception ex)
+        {
+            loadError = ex.Message;
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+
+    private async Task LoadFrequentProductsAsync()
+    {
+        var existing = await PersistenceService.GetOrdersAsync();
+        frequentProducts = existing
+            .SelectMany(o => o.Items)
+            .GroupBy(i => i.ProductName)
+            .OrderByDescending(g => g.Sum(i => i.Quantity))
+            .Take(8)
+            .ToDictionary(g => g.Key, g => g.Count());
+    }
+
+    private void AddProductToOrder()
+    {
+        var product = products.FirstOrDefault(p => p.Id == selectedProductId);
+        if (product == null) return;
+
+        var price = latestPrices.GetValueOrDefault(product.Id);
+        if (price == null) return;
+
+        var existing = newOrder.Items.FirstOrDefault(i => i.ProductId == product.Id);
+        if (existing != null)
+        {
+            existing.Quantity += 1;
+        }
+        else
+        {
+            newOrder.Items.Add(new OrderItem
+            {
+                ProductId = product.Id,
+                ProductName = product.Name,
+                UnitOfMeasure = price.UnitOfMeasure,
+                UnitPrice = price.Amount,
+                Quantity = 1
+            });
+        }
+
+        RecalculateTotal();
+    }
+
+    private void AddProductShortcut(string productName)
+    {
+        var product = products.FirstOrDefault(p => p.Name == productName);
+        if (product != null)
+        {
+            selectedProductId = product.Id;
+            AddProductToOrder();
+        }
+    }
+
+    private void SelectProductFromSearch(ProductDto product)
+    {
+        selectedProductId = product.Id;
+        productSearchText = string.Empty;
+    }
+
+    private async Task HandleSearchKeydown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter")
+        {
+            var filtered = products
+                .Where(p => p.Name.Contains(productSearchText, StringComparison.OrdinalIgnoreCase) || 
+                           (p.Category ?? "").Contains(productSearchText, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+
+            if (filtered.Count == 1)
+            {
+                SelectProductFromSearch(filtered.First());
+                await Task.Delay(50);
+                AddProductToOrder();
+            }
+        }
+        else if (e.Key == "Escape")
+        {
+            productSearchText = string.Empty;
+        }
+    }
+
+    private void RemoveLine(OrderItem item)
+    {
+        newOrder.Items.Remove(item);
+    }
+
+    private void RecalculateTotal()
+    {
+        // property recomputed via getter
+    }
+
+    private async Task SubmitOrder()
+    {
+        if (newOrder.Items.Count == 0 || string.IsNullOrWhiteSpace(newOrder.SubmittedBy))
+        {
+            return;
+        }
+
+        newOrder.CreatedAt = DateTime.UtcNow;
+        newOrder.Status = OrderStatus.Pending;
+        await PersistenceService.SaveOrderAsync(newOrder);
+
+        newOrder = new OrderRecord();
+        selectedProductId = 0;
+        await LoadFrequentProductsAsync();
+
+        Nav.NavigateTo("orders");
+    }
+
+    private void ClearOrder()
+    {
+        newOrder = new OrderRecord();
+    }
+}

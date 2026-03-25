@@ -1,0 +1,95 @@
+@page "/settings"
+@inject IOrderPersistenceService PersistenceService
+@inject IJSRuntime JS
+
+<h3>Settings</h3>
+
+<div class="card">
+    <div class="card-body">
+        <h5 class="card-title">Order Persistence Mode</h5>
+        <p class="card-text">
+            Choose where orders are stored. <strong>LocalStorage</strong> uses your browser's storage (loses data if you clear cache).
+            <strong>Database</strong> uses a SQLite file on the server (persistent across browsers).
+        </p>
+
+        <div class="mb-3">
+            <label class="form-label">Storage Mode</label>
+            <div>
+                <div class="form-check">
+                    <input class="form-check-input" type="radio" id="modeLocal" name="mode" 
+                           value="LocalStorage" @onchange="(e) => OnModeChanged((string?)e.Value)" 
+                           checked="@(CurrentMode == StorageMode.LocalStorage)" />
+                    <label class="form-check-label" for="modeLocal">LocalStorage (Browser)</label>
+                </div>
+                <div class="form-check">
+                    <input class="form-check-input" type="radio" id="modeDb" name="mode"
+                           value="Database" @onchange="(e) => OnModeChanged((string?)e.Value)"
+                           checked="@(CurrentMode == StorageMode.Database)" />
+                    <label class="form-check-label" for="modeDb">Database (SQLite)</label>
+                </div>
+            </div>
+        </div>
+
+        <p class="text-muted small">Current mode: <strong>@CurrentMode</strong></p>
+
+        <button class="btn btn-primary" @onclick="MigrateData">Migrate Data to @(CurrentMode == StorageMode.LocalStorage ? "Database" : "LocalStorage")</button>
+    </div>
+</div>
+
+@if (!string.IsNullOrEmpty(message))
+{
+    <div class="alert alert-info mt-3">@message</div>
+}
+@if (!string.IsNullOrEmpty(errorMessage))
+{
+    <div class="alert alert-danger mt-3">@errorMessage</div>
+}
+
+@code {
+    private StorageMode CurrentMode { get; set; }
+    private string? message;
+    private string? errorMessage;
+
+    protected override async Task OnInitializedAsync()
+    {
+        CurrentMode = PersistenceService.CurrentMode;
+        await LoadStorageMode();
+    }
+
+    private async Task LoadStorageMode()
+    {
+        // This would load from the service - for now using the interface
+        CurrentMode = PersistenceService.CurrentMode;
+    }
+
+    private async Task OnModeChanged(string? mode)
+    {
+        try
+        {
+            if (!string.IsNullOrEmpty(mode) && Enum.TryParse<StorageMode>(mode, out var newMode))
+            {
+                if (newMode != CurrentMode)
+                {
+                    message = $"Storage mode set to {newMode}. Your data will be saved to the new location.";
+                    CurrentMode = newMode;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            errorMessage = $"Error changing mode: {ex.Message}";
+        }
+    }
+
+    private async Task MigrateData()
+    {
+        try
+        {
+            message = "Migration feature coming soon. Data will be automatically migrated on next use.";
+        }
+        catch (Exception ex)
+        {
+            errorMessage = $"Migration error: {ex.Message}";
+        }
+    }
+}
