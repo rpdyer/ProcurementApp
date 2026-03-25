@@ -88,7 +88,11 @@ namespace ProcurementApp.Data
 
         private async Task<List<OrderRecord>> GetOrdersFromDatabase()
         {
-            var orders = await _db.Orders.ToListAsync();
+            var orders = await _db.Orders
+                .Include(o => o.OrderItems)
+                .Include(o => o.AuditTrail)
+                .ToListAsync();
+
             return orders.Select(o => MapToOrderRecord(o)).ToList();
         }
 
@@ -103,7 +107,7 @@ namespace ProcurementApp.Data
         {
             if (_mode == StorageMode.LocalStorage)
             {
-                await SaveOrderToLocalStorage(order);
+                await SaveOrderToLocalStorage(order, reviewedBy, auditAction);
             }
             else
             {
@@ -111,8 +115,14 @@ namespace ProcurementApp.Data
             }
         }
 
-        private async Task SaveOrderToLocalStorage(OrderRecord order)
+        private async Task SaveOrderToLocalStorage(OrderRecord order, string? reviewedBy = null, AuditActionType? auditAction = null)
         {
+            if (!string.IsNullOrWhiteSpace(reviewedBy) && auditAction.HasValue)
+            {
+                order.LastReviewedBy = reviewedBy;
+                order.LastAuditAction = auditAction;
+            }
+
             var orders = await GetOrdersFromLocalStorage();
             var existing = orders.FirstOrDefault(x => x.Id == order.Id);
             if (existing != null)
@@ -221,7 +231,13 @@ namespace ProcurementApp.Data
                 {
                     var oldStatus = order.Status;
                     order.Status = status;
-                    await SaveOrderToLocalStorage(order);
+                    var auditAction = status == OrderStatus.Approved
+                        ? AuditActionType.Approved
+                        : status == OrderStatus.Rejected
+                            ? AuditActionType.Rejected
+                            : AuditActionType.Created;
+
+                    await SaveOrderToLocalStorage(order, reviewedBy, auditAction);
                 }
             }
             else
@@ -293,6 +309,10 @@ namespace ProcurementApp.Data
 
         private OrderRecord MapToOrderRecord(Order dbOrder)
         {
+            var latestAudit = dbOrder.AuditTrail
+                .OrderByDescending(al => al.Timestamp)
+                .FirstOrDefault();
+
             return new OrderRecord
             {
                 Id = dbOrder.OrderId,
@@ -300,6 +320,8 @@ namespace ProcurementApp.Data
                 CreatedAt = dbOrder.CreatedAt,
                 Status = dbOrder.Status,
                 Notes = dbOrder.Notes,
+                LastReviewedBy = latestAudit?.PerformedBy,
+                LastAuditAction = latestAudit?.Action,
                 Items = dbOrder.OrderItems.Select(oi => new OrderItem
                 {
                     ProductId = oi.ProductId,

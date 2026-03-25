@@ -1,0 +1,196 @@
+@page "/orders/{OrderId}"
+@inject ProcurementApp.Data.IOrderPersistenceService PersistenceService
+@inject NavigationManager NavigationManager
+
+<h3>Order Details</h3>
+
+@if (isLoading)
+{
+    <p><em>Loading order...</em></p>
+}
+else if (order == null)
+{
+    <div class="alert alert-warning" role="alert">
+        Order @OrderId not found.
+    </div>
+    <button class="btn btn-secondary" @onclick="GoBack">Back to Order Review</button>
+}
+else
+{
+    <div class="mb-3">
+        <button class="btn btn-secondary" @onclick="GoBack">Back to Order Review</button>
+    </div>
+
+    <div class="card mb-3">
+        <div class="card-body">
+            <h5 class="card-title">Order @order.Id</h5>
+            <p class="card-text"><strong>Created:</strong> @order.CreatedAt.ToLocalTime().ToString("g")</p>
+            <p class="card-text"><strong>Requester:</strong> @order.SubmittedBy</p>
+            <p class="card-text"><strong>Status:</strong> <span class="badge" style="@GetStatusColor(order.Status)">@order.Status</span></p>
+            <p class="card-text"><strong>Order Total:</strong> @order.TotalAmount.ToString("C")</p>
+            @if (!string.IsNullOrWhiteSpace(order.Notes))
+            {
+                <p class="card-text"><strong>Notes:</strong> @order.Notes</p>
+            }
+
+            <div class="mt-3">
+                <h6>Approval / Rejection</h6>
+
+                @if (TryGetApprovalInfo(out var actionType, out var performedBy, out var timestamp))
+                {
+                    if (actionType == ProcurementApp.Data.AuditActionType.Approved)
+                    {
+                        <p><strong>Approved By:</strong> @performedBy</p>
+                        <p><strong>Approved On:</strong> @timestamp?.ToLocalTime().ToString("g")</p>
+                    }
+                    else if (actionType == ProcurementApp.Data.AuditActionType.Rejected)
+                    {
+                        <p><strong>Rejected By:</strong> @performedBy</p>
+                        <p><strong>Rejected On:</strong> @timestamp?.ToLocalTime().ToString("g")</p>
+                    }
+                }
+                else if (!string.IsNullOrWhiteSpace(order.LastReviewedBy) && order.LastAuditAction == ProcurementApp.Data.AuditActionType.Approved)
+                {
+                    <p><strong>Approved By:</strong> @order.LastReviewedBy</p>
+                    <p><strong>Approved On:</strong> <em>timestamp unavailable</em></p>
+                }
+                else if (!string.IsNullOrWhiteSpace(order.LastReviewedBy) && order.LastAuditAction == ProcurementApp.Data.AuditActionType.Rejected)
+                {
+                    <p><strong>Rejected By:</strong> @order.LastReviewedBy</p>
+                    <p><strong>Rejected On:</strong> <em>timestamp unavailable</em></p>
+                }
+                else if (order.Status == ProcurementApp.Data.OrderStatus.Approved)
+                {
+                    <p class="text-muted">Approved (reviewer not recorded in this mode).</p>
+                }
+                else if (order.Status == ProcurementApp.Data.OrderStatus.Rejected)
+                {
+                    <p class="text-muted">Rejected (reviewer not recorded in this mode).</p>
+                }
+                else
+                {
+                    <p class="text-muted">No approval/rejection action found yet.</p>
+                }
+            </div>
+        </div>
+    </div>
+
+    <div class="mb-3">
+        <h5>Line Items</h5>
+        <table class="table table-sm table-bordered">
+            <thead>
+                <tr>
+                    <th>Product</th>
+                    <th>Qty</th>
+                    <th>UoM</th>
+                    <th>Unit Price</th>
+                    <th>Line Total</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var item in order.Items)
+                {
+                    <tr>
+                        <td>@item.ProductName</td>
+                        <td class="text-end">@item.Quantity.ToString("0.00")</td>
+                        <td>@item.UnitOfMeasure</td>
+                        <td class="text-end">@item.UnitPrice.ToString("C")</td>
+                        <td class="text-end">@item.LineTotal.ToString("C")</td>
+                    </tr>
+                }
+                <tr class="fw-bold">
+                    <td colspan="4" class="text-end">Grand Total:</td>
+                    <td class="text-end">@order.TotalAmount.ToString("C")</td>
+                </tr>
+            </tbody>
+        </table>
+    </div>
+
+    @if (auditTrail.Any())
+    {
+        <div>
+            <h5>Audit Trail</h5>
+            <table class="table table-sm table-bordered">
+                <thead>
+                    <tr>
+                        <th>Date/Time</th>
+                        <th>Action</th>
+                        <th>Performed By</th>
+                        <th>Details</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var log in auditTrail)
+                    {
+                        <tr>
+                            <td>@log.Timestamp.ToLocalTime().ToString("g")</td>
+                            <td>@log.Action</td>
+                            <td>@log.PerformedBy</td>
+                            <td>@log.Details</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+}
+
+@code {
+    [Parameter]
+    public string OrderId { get; set; } = string.Empty;
+
+    private ProcurementApp.Data.OrderRecord? order;
+    private List<ProcurementApp.Data.AuditLog> auditTrail = new();
+    private bool isLoading = true;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadOrderAsync();
+    }
+
+    private async Task LoadOrderAsync()
+    {
+        isLoading = true;
+        order = await PersistenceService.GetOrderByIdAsync(OrderId);
+        auditTrail = order != null ? await PersistenceService.GetOrderAuditTrailAsync(order.Id) : new List<ProcurementApp.Data.AuditLog>();
+        isLoading = false;
+    }
+
+    private void GoBack() => NavigationManager.NavigateTo("/orders");
+
+    private string GetStatusColor(ProcurementApp.Data.OrderStatus status) => status switch
+    {
+        ProcurementApp.Data.OrderStatus.Pending => "background-color: #ffc107; color: #000;",
+        ProcurementApp.Data.OrderStatus.Approved => "background-color: #28a745; color: #fff;",
+        ProcurementApp.Data.OrderStatus.Rejected => "background-color: #dc3545; color: #fff;",
+        _ => "background-color: #6c757d; color: #fff;"
+    };
+
+    private bool TryGetApprovalInfo(out AuditActionType? action, out string? performedBy, out DateTime? timestamp)
+    {
+        action = null;
+        performedBy = null;
+        timestamp = null;
+
+        var approved = auditTrail.FirstOrDefault(a => a.Action == AuditActionType.Approved);
+        if (approved != null)
+        {
+            action = approved.Action;
+            performedBy = approved.PerformedBy;
+            timestamp = approved.Timestamp;
+            return true;
+        }
+
+        var rejected = auditTrail.FirstOrDefault(a => a.Action == AuditActionType.Rejected);
+        if (rejected != null)
+        {
+            action = rejected.Action;
+            performedBy = rejected.PerformedBy;
+            timestamp = rejected.Timestamp;
+            return true;
+        }
+
+        action = null;
+        return false;
+    }
+}

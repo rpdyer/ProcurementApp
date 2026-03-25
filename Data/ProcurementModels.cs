@@ -67,6 +67,8 @@ namespace ProcurementApp.Data
         public OrderStatus Status { get; set; } = OrderStatus.Pending;
         public List<OrderItem> Items { get; set; } = new();
         public string? Notes { get; set; }
+        public string? LastReviewedBy { get; set; }
+        public AuditActionType? LastAuditAction { get; set; }
         public decimal TotalAmount => Items.Sum(i => i.LineTotal);
     }
 

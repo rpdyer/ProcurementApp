@@ -37,7 +37,7 @@ else
             {
                 <tr>
                     <td>
-                        <a href="#" @onclick="(e) => ToggleAuditTrail(order.Id, e)" style="cursor: pointer;">
+                        <a href="@($"/orders/{order.Id}")" class="text-decoration-none">
                             @order.Id
                         </a>
                     </td>
