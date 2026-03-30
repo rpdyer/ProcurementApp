@@ -2,11 +2,15 @@
 @inject ICaseStudyApiClient ApiClient
 
 <h3>Price Trends</h3>
-<p>Shows price history over time for selected products so teams can time purchases.</p>
+<p>Shows price history over time for selected product so teams can time purchases.</p>
 
-@if (isLoading)
+@if (isLoadingProducts)
 {
     <p><em>Loading products...</em></p>
+}
+else if (isLoadingHistory)
+{
+    <p><em>Loading price history...</em></p>
 }
 else if (loadError is not null)
 {
@@ -25,6 +29,11 @@ else
         </select>
     </div>
 
+    @if (selectedProductId != 0 && trendText is not null)
+    {
+        <p><strong>Trend:</strong> @trendText</p>
+    }
+
     @if (history.Any())
     {
         <table class="table table-sm mb-4">
@@ -41,8 +50,6 @@ else
                 }
             </tbody>
         </table>
-
-        <p><strong>Trend:</strong> @trendText</p>
     }
     else if (selectedProductId != 0)
     {
@@ -51,7 +58,8 @@ else
 }
 
 @code {
-    private bool isLoading = true;
+    private bool isLoadingProducts = true;
+    private bool isLoadingHistory = false;
     private string? loadError;
     private List<ProductDto> products = new();
     private List<PriceDto> history = new();
@@ -82,7 +90,7 @@ else
         }
         finally
         {
-            isLoading = false;
+            isLoadingProducts = false;
         }
     }
 
@@ -95,18 +103,21 @@ else
             return;
         }
 
-        isLoading = true;
+        isLoadingHistory = true;
+        loadError = null; // Clear previous errors
         try
         {
-            var paged = await ApiClient.GetPriceHistoryAsync(selectedProductId, 1, 200);
+            var paged = await ApiClient.GetPriceHistoryAsync(selectedProductId, 1, 1000);
             history = paged.Items.OrderBy(p => p.DateTime).ToList();
             if (history.Count >= 2)
             {
-                var first = history.First().Amount;
-                var last = history.Last().Amount;
-                var delta = last - first;
-                var change = first == 0 ? 0 : (double)(delta / first) * 100.0;
-                trendText = $"From {first:C} to {last:C} ({change:+0.00;-0.00;0.00}%) over {history.Count} data points.";
+                var first = history.First();
+                var last = history.Last();
+                var firstAmount = first.Amount;
+                var lastAmount = last.Amount;
+                var delta = lastAmount - firstAmount;
+                var change = firstAmount == 0 ? 0 : (double)(delta / firstAmount) * 100.0;
+                trendText = $"From {firstAmount:C} to {lastAmount:C} ({change:+0.00;-0.00;0.00}%) over {history.Count} data points from {first.DateTime.ToLocalTime():MMM dd, yyyy} to {last.DateTime.ToLocalTime():MMM dd, yyyy}.";
             }
             else
             {
@@ -119,7 +130,8 @@ else
         }
         finally
         {
-            isLoading = false;
+            isLoadingHistory = false;
+            StateHasChanged();
         }
     }
 }

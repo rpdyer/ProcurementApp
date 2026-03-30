@@ -22,6 +22,7 @@ builder.Services.AddDbContext<ProcurementDbContext>(options =>
 builder.Services.AddHttpClient<ICaseStudyApiClient, CaseStudyApiClient>(client =>
 {
     client.BaseAddress = new Uri("https://api.casestudy.enterbridge.com/");
+    client.Timeout = TimeSpan.FromSeconds(25);
 });
 
 var app = builder.Build();
